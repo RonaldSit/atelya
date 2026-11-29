@@ -190,6 +190,22 @@ EVENT_FIELDS = {
     "purge": {"record": False, "fields": ["op", "id", "reason", "note", "ts", "v"]},
     "quarantine": {"record": False, "fields": ["op", "id", "reason", "ts", "v"]},
     "release": {"record": False, "fields": ["op", "id", "reason", "ts", "v"]},
+    "action_decision": {
+        "record": False,
+        "fields": [
+            "op",
+            "id",
+            "call",
+            "tool",
+            "decision",
+            "arg",
+            "mode",
+            "reason",
+            "values",
+            "ts",
+            "v",
+        ],
+    },
 }
 
 
@@ -940,6 +956,17 @@ _EV_HMAC_REASON = re.compile(r"erasure:hmac-sha256:[0-9a-f]{64}")
 _EV_OP = re.compile(r"[a-z][a-z_]{0,31}")
 _EV_TRUSTS = ("user", "agent", "external", "legacy")
 _EV_PATHS = ("api", "extract", "distill", "mcp", "fourthdoor", "kv_extract")
+_EV_UUID4 = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
+_EV_NAME = re.compile(r"[A-Za-z0-9_.:/-]{1,128}")  # a tool or argument name of the action policy
+_EV_HMAC_HEX = re.compile(r"[0-9a-f]{64}")
+# action_decision (the engine's action gate writes it): what else may leave, each in its own form
+_EV_ACTION_FIELDS = (
+    ("call", _EV_UUID4),
+    ("tool", _EV_NAME),
+    ("arg", _EV_NAME),
+    ("mode", _EV_CODE),
+    ("decision", _EV_CODE),
+)
 _EMIT_PENDING = []  # (op-log path, the exact bytes of a line this process wrote)
 
 
@@ -975,6 +1002,14 @@ def audit_event(store_path, raw, event, key, retires=None):
         if f in listed and isinstance(v, str):
             if _EV_CODE.fullmatch(v) or _EV_HMAC_REASON.fullmatch(v):
                 data[f] = v
+    for f, form in _EV_ACTION_FIELDS:
+        v = event.get(f)
+        if f in listed and isinstance(v, str) and form.fullmatch(v):
+            data[f] = v
+    v = event.get("values")
+    if "values" in listed and isinstance(v, list):
+        if all(isinstance(x, str) and _EV_HMAC_HEX.fullmatch(x) for x in v):
+            data["values"] = list(v)
     gone = [r for r in (retires or []) if isinstance(r, str) and _EV_ID.fullmatch(r)]
     if gone:
         data["retires"] = gone

@@ -248,6 +248,72 @@ def test_only_what_the_registry_lists_for_the_type_can_leave(op):
     assert "neutral stray" not in json.dumps(data) and "neutral author" not in json.dumps(data)
 
 
+CALL = "3b9d5f0e7c1a4e62a8d4c0b1f2e3d4c5"  # a uuid4 in hex
+ACTION = {
+    "op": "action_decision",
+    "id": NEW,
+    "call": CALL,
+    "tool": "transfer",
+    "decision": "deny",
+    "arg": "recipient",
+    "mode": "must_be_trusted",
+    "reason": "untrusted_origin",
+    "values": ["a" * 64, "b" * 64],
+    "ts": TS,
+    "v": 2,
+}
+
+
+def test_an_action_decision_shows_its_names_codes_and_value_hmacs():
+    raw = json.dumps(ACTION).encode()
+    event = G.audit_event("/x/user_x.jsonl", raw, ACTION, b"k" * 32)
+    assert event["type"] == "io.atelya.memory.action_decision"
+    assert event["data"] == {
+        "line_sha256": hashlib.sha256(raw).hexdigest(),
+        "id": NEW,
+        "call": CALL,
+        "tool": "transfer",
+        "decision": "deny",
+        "arg": "recipient",
+        "mode": "must_be_trusted",
+        "reason": "untrusted_origin",
+        "values": ["a" * 64, "b" * 64],
+    }
+    lone = {k: v for k, v in ACTION.items() if k != "id"}
+    data = G.audit_event("/x/user_x.jsonl", json.dumps(lone).encode(), lone, b"k" * 32)["data"]
+    assert data["keyed"] is True and "id" not in data and data["tool"] == "transfer"
+
+
+@pytest.mark.parametrize(
+    "field, bad",
+    [
+        ("call", "not an id"),
+        ("call", OLD_A),
+        ("tool", "a name with spaces"),
+        ("tool", "x" * 129),
+        ("arg", "neutral stray text"),
+        ("arg", 7),
+        ("mode", "Not A Code"),
+        ("decision", ["deny"]),
+        ("values", ["a" * 64, "neutral stray text"]),
+        ("values", "a" * 64),
+        ("values", ["A" * 64]),
+    ],
+)
+def test_an_action_field_that_is_not_in_its_form_does_not_leave(field, bad):
+    line = dict(ACTION, **{field: bad})
+    data = G.audit_event("/x/user_x.jsonl", json.dumps(line).encode(), line, b"k" * 32)["data"]
+    assert field not in data, (field, data)
+    assert "neutral stray" not in json.dumps(data)
+    others = {"call", "tool", "decision", "arg", "mode", "values"} - {field}
+    assert others <= set(data), "the other fields still leave"
+    stray = dict(ACTION, op="forget")
+    data = G.audit_event("/x/user_x.jsonl", json.dumps(stray).encode(), stray, b"k" * 32)["data"]
+    assert not {"call", "tool", "decision", "arg", "mode", "values"} & set(data), (
+        "a type that does not list them carries none"
+    )
+
+
 def test_a_type_the_registry_does_not_know_carries_only_the_digest():
     line = {"op": "invented", "id": OLD_A, "reason": "neutral_code", "text": "neutral", "ts": TS}
     raw = json.dumps(line).encode()
