@@ -11,7 +11,7 @@
    ],
    "suites": {
     "pytest-tests": {
-     "passed": 516
+     "passed": 529
     }
    }
   }
