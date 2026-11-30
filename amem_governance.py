@@ -192,6 +192,7 @@ EVENT_FIELDS = {
     "release": {"record": False, "fields": ["op", "id", "reason", "ts", "v"]},
     "action_decision": {
         "record": False,
+        "line_id": "call",
         "fields": [
             "op",
             "id",

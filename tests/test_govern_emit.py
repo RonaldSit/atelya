@@ -280,8 +280,14 @@ def test_an_action_decision_shows_its_names_codes_and_value_hmacs():
         "values": ["a" * 64, "b" * 64],
     }
     lone = {k: v for k, v in ACTION.items() if k != "id"}
-    data = G.audit_event("/x/user_x.jsonl", json.dumps(lone).encode(), lone, b"k" * 32)["data"]
-    assert data["keyed"] is True and "id" not in data and data["tool"] == "transfer"
+    raw = json.dumps(lone).encode()
+    data = G.audit_event("/x/user_x.jsonl", raw, lone, b"k" * 32)["data"]
+    assert data["line_sha256"] == hashlib.sha256(raw).hexdigest() and "keyed" not in data
+    assert "id" not in data and data["tool"] == "transfer", "its own call id makes it plain"
+    for keyed in (dict(ACTION, id=OLD_A), dict(lone, call=OLD_A), dict(ACTION, call=OLD_A)):
+        raw = json.dumps(keyed).encode()
+        data = G.audit_event("/x/user_x.jsonl", raw, keyed, b"k" * 32)["data"]
+        assert data["keyed"] is True and "line_sha256" not in data, keyed
 
 
 @pytest.mark.parametrize(

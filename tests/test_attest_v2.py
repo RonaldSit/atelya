@@ -740,3 +740,110 @@ def test_the_rule_reads_the_registry_of_the_governance_module():
         gov.EVENT_FIELDS, flag={"record": True, "fields": gov.EVENT_FIELDS["flag"]["fields"]}
     )
     assert attest.unguessable({"op": "flag", "a": NEW_A, "b": NEW_B, "why": "free text"}, as_record)
+
+
+# ---- action_decision: a line with an id of its own (owner decision of 2026-11-30) ----
+CALL = "3b9d5f0e7c1a4e62a8d4c0b1f2e3d4c5"  # a uuid4 in hex
+
+
+def _decision(**fields):
+    line = {
+        "op": "action_decision",
+        "call": CALL,
+        "tool": "transfer",
+        "decision": "deny",
+        "arg": "recipient",
+        "mode": "must_be_trusted",
+        "reason": "unsupported",
+        "values": ["a" * 64],
+    }
+    line.update(fields)
+    return {k: v for k, v in line.items() if v is not None}
+
+
+def test_an_action_decision_verifies_without_a_key_whether_or_not_it_names_a_record():
+    events = [
+        _add(NEW_A, "neutral note one"),
+        _decision(),
+        _decision(id=NEW_A, reason="untrusted_origin"),
+        {"op": "action_decision", "call": CALL, "tool": "transfer", "decision": "allow"},
+    ]
+    lines, chain = _chain_of(events, None)
+    assert all("line_sha256" in e and "keyed" not in e for e in chain)
+    report = attest.verify_chain_v2(chain, lines, None)
+    assert report["ok"] and report["verified"] == 4, report
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _decision(id=OLD_A, reason="untrusted_origin"),
+        _decision(call=OLD_A),
+        _decision(call=None),
+        _decision(call=7),
+        _decision(call=CALL.upper()),
+        _decision(call=OLD_A, id=NEW_A),
+        _decision(note="neutral stray text"),
+        _decision(reason="the user never named this account"),
+    ],
+    ids=[
+        "the record it names has 48 bits",
+        "its call has 48 bits",
+        "it has no call",
+        "its call is a number",
+        "its call is not lowercase hex",
+        "a uuid4 record does not make up for the call",
+        "a field the registry does not list",
+        "its reason is text",
+    ],
+)
+def test_an_action_decision_that_misses_one_condition_is_keyed(line):
+    events = [_add(NEW_A, "neutral note one"), line]
+    with pytest.raises(ValueError):
+        _chain_of(events, None)
+    key = b"k" * 32
+    lines, chain = _chain_of(events, key)
+    assert ["keyed" in e for e in chain] == [False, True]
+    assert chain[1]["line_hmac"] == hmac.new(key, lines[1][0], hashlib.sha256).hexdigest()
+    assert attest.verify_chain_v2(chain, lines, None)["error"]["kind"] == "key_missing"
+    assert attest.verify_chain_v2(chain, lines, key)["ok"]
+
+
+def test_only_a_type_the_registry_gives_a_line_id_is_plain_without_naming_a_record():
+    registry = gov.EVENT_FIELDS
+    assert [t for t, spec in registry.items() if "line_id" in spec] == ["action_decision"]
+    assert registry["action_decision"]["line_id"] == "call"
+    assert "call" in registry["action_decision"]["fields"]
+    assert attest.unguessable(_decision(), registry) and attest.unguessable(_decision())
+    # the registry decides: without the entry's line_id the old rule holds for the type
+    old = {k: v for k, v in registry["action_decision"].items() if k != "line_id"}
+    without = dict(registry, action_decision=old)
+    assert not attest.unguessable(_decision(), without)
+    assert attest.unguessable(_decision(id=NEW_A), without)
+    assert attest.unguessable(_decision(call=OLD_A, id=NEW_A), without)
+    # every other type still needs a record with 122 bits
+    marker = {"op": "purge", "reason": "erasure:hmac-sha256:" + "a" * 64}
+    assert not attest.unguessable(marker, registry)
+    assert not attest.unguessable(
+        {"op": "forget", "call": CALL, "reason": "neutral_code"}, registry
+    )
+    assert not attest.unguessable({"op": "invented", "call": CALL}, registry)
+
+
+def test_a_store_of_new_records_and_decisions_verifies_in_a_folder_without_the_key(tmp_path):
+    data, other = tmp_path / "data", tmp_path / "copy"
+    data.mkdir()
+    other.mkdir()
+    events = [
+        _add(NEW_A, "neutral note one"),
+        _decision(),
+        _decision(id=NEW_A, reason="untrusted_origin"),
+    ]
+    oplog = data / "user_x.jsonl"
+    oplog.write_text("".join(json.dumps(dict(e, ts=TS, v=2)) + "\n" for e in events))
+    assert _cli("attest", str(oplog), "--v2").returncode == 0
+    for name in ("user_x.jsonl", "user_x.jsonl.attest.jsonl"):
+        (other / name).write_bytes((data / name).read_bytes())
+    out = _cli("verify-chain", str(other / "user_x.jsonl.attest.jsonl"))
+    assert out.returncode == 0 and "3 lines verified" in out.stdout, out.stdout + out.stderr
+    assert not (other / ".erasure_key").exists(), "it was verified without the key"

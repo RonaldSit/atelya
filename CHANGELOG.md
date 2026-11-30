@@ -7,6 +7,14 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **An `action_decision` line is plain by its own id** (`amem_attest.unguessable`; owner decision
+  of 2026-11-30). The event registry gives the type a line id (`"line_id": "call"`). Such a line
+  gets a plain SHA-256 when its `call` is a uuid4 in hex, every record it names (`id`) is a
+  uuid4, and it holds no content (only the registry's fields, a `reason` that is a reason
+  code); it need not name a record. Keyed: a call that is missing or not a uuid4, also when
+  the line names a uuid4 record; a record of 48 bits. So a store of uuid4 records and action
+  decisions verifies without the key. Every other type is as before. `atelya-govern`'s audit
+  events take their digest by the same rule.
 - **Which attest v2 lines get a plain SHA-256** (`amem_attest.unguessable`; for 0.2.1). Before,
   the rule looked at `id` alone. Now both must hold: every field of the line that names a
   record (`id`, `a`, `b`, `holder`) is a uuid4 in hex, and there is at least one; and the event
