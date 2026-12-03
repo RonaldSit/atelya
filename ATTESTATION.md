@@ -165,7 +165,9 @@ other line could be confirmed by guessing its content, so it is keyed:
 
 1. every field of the line that names a record (`id`, `a`, `b`, `holder`) is a uuid4 in hex
    (122 random bits), and the line has at least one. One reference of 48 bits and the line
-   is keyed;
+   is keyed. A type the registry gives an id of its own (`"line_id"`: an `action_decision`
+   line's `call`) needs that id to be a uuid4 and need not name a record; every record it
+   does name still needs 122 bits;
 2. the event registry (`EVENT_FIELDS`) knows the line's type, and a line of a type that
    carries no record content holds none: only the fields the registry lists for the type,
    and a `reason` or `why` that is a reason code (or an erasure HMAC).

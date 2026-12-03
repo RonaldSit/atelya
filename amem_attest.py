@@ -207,7 +207,10 @@ def unguessable(event, registry=None):
 
     1. every field of the line that names a record (id, a, b, holder) is a uuid4 in hex
        (122 random bits), and the line has at least one. One reference of 48 bits (the ids
-       of atelya 0.3.4 and earlier) and the line is keyed;
+       of atelya 0.3.4 and earlier) and the line is keyed. A type the registry gives an id
+       of its own ("line_id": action_decision's call; owner decision of 2026-11-30) needs
+       that id to be a uuid4 and need not name a record; every record it does name still
+       needs 122 bits;
     2. the event registry knows the line's type, and a type that carries no record content
        has none on this line either: only fields the registry lists for the type, and a
        reason or why that is a reason code (or an erasure HMAC). An old flag whose why is
@@ -216,13 +219,15 @@ def unguessable(event, registry=None):
     registry: EVENT_FIELDS (default: that of amem_governance)."""
     if not isinstance(event, dict):
         return False
-    refs = [event[f] for f in REF_FIELDS if event.get(f) is not None]
-    if not refs or not all(isinstance(r, str) and _UUID4_HEX.fullmatch(r) for r in refs):
-        return False
     op = event.get("op", "add")
     known = _event_registry() if registry is None else registry
     spec = known.get(op) if isinstance(op, str) else None
     if spec is None:
+        return False
+    refs = [event[f] for f in REF_FIELDS if event.get(f) is not None]
+    if spec.get("line_id") is not None:
+        refs.append(event.get(spec["line_id"]))  # the line's own id: there, and a uuid4
+    if not refs or not all(isinstance(r, str) and _UUID4_HEX.fullmatch(r) for r in refs):
         return False
     if spec["record"]:
         return True
