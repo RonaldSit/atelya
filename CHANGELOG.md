@@ -6,6 +6,31 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **The command lines and the files an operator names** (found by a fuzz of the arguments,
+  2026-12-08; `tests/test_cli_file_errors.py`). `atelya-govern`, `atelya-attest` and
+  `atelya-anchor`:
+  - a path that cannot be read or written (a directory, a missing file or folder) for the
+    op-log, a chain, a key file, a digest file, `--out` or `--ledger` ended in a Python
+    traceback. Now: one message naming the path, exit status 1 as before;
+  - `atelya-attest` and `atelya-anchor` ended in a traceback on a file with a line that is not
+    JSON, bytes that are not UTF-8, or JSON lines that are not objects. Now: one message with
+    the file and the line number, never the line (`amem_attest.NotJsonLines`; `verify` says
+    TAMPER DETECTED). `atelya-attest root` on a file that is not a chain says so;
+  - **`--out` (or `--ledger`) naming a file the command reads is refused** and nothing is
+    written. Before, `attest <oplog> --out <oplog>`, `audit <oplog> --out <oplog>` and
+    `export-digest <chain> --out <chain>` replaced their own input, and `atelya-anchor anchor
+    <chain> --ledger <chain>` appended a checkpoint to the chain;
+  - **`<data dir>/.erasure_key` given as the op-log is refused.** Before, every command that
+    reads an op-log took the key's bytes for a torn last line and moved them to
+    `.erasure_key.torn`, leaving a key file the HMACs could no longer be checked with;
+  - a damaged `.erasure_key` (not 32 bytes) is one message (`ErasureKeyError`, a
+    `RuntimeError` as before) and nothing is changed;
+  - `atelya-anchor latest --label L` for a label the ledger does not have printed a traceback
+    instead of "no checkpoints for label";
+  - `atelya-anchor --selftest` failed when `AMEM_ATTEST_KEY` was set: it now runs without the
+    key variables of the environment and puts them back.
+
 ### Changed
 - **An `action_decision` line is plain by its own id** (`amem_attest.unguessable`; owner decision
   of 2026-11-30). The event registry gives the type a line id (`"line_id": "call"`). Such a line

@@ -78,14 +78,34 @@ def digest(prev_hash: str, payload, key: bytes | None) -> str:
     return hashlib.sha256(msg).hexdigest()
 
 
+class NotJsonLines(ValueError):
+    """A file that should hold one JSON object per line does not. The message names the
+    file and the line number, never the line."""
+
+
 def read_jsonl(path):
-    out = []
+    out, n = [], 0
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                out.append(json.loads(line))
+        try:
+            for n, line in enumerate(f, 1):
+                line = line.strip()
+                if line:
+                    out.append(json.loads(line))
+                    if not isinstance(out[-1], dict):
+                        raise NotJsonLines(f"{path}: line {n} is not a JSON object")
+        except UnicodeDecodeError:
+            raise NotJsonLines(f"{path}: not UTF-8 text (after line {n})") from None
+        except json.JSONDecodeError:
+            raise NotJsonLines(f"{path}: line {n} is not JSON") from None
     return out
+
+
+def same_file(a, b):
+    """True when both paths exist and name one file, however they are spelled."""
+    try:
+        return bool(a and b) and os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def build_chain(events, key: bytes | None):
@@ -416,7 +436,17 @@ def main(argv=None):
     # follows the subcommand, then rejects the path as unrecognized. No subparsers,
     # REMAINDER or mutually exclusive groups here (parse_intermixed_args rejects them).
     args = parser.parse_intermixed_args(argv)
+    try:
+        return _command(args)
+    except NotJsonLines as e:
+        sys.exit(f"TAMPER DETECTED: {e}" if args.cmd == "verify" else str(e))
+    except BrokenPipeError:
+        raise
+    except OSError as e:  # a file the command line names cannot be read or written
+        sys.exit(str(e))
 
+
+def _command(args):
     if args.selftest:
         return _selftest()
     if not args.cmd or not args.path:
@@ -433,6 +463,8 @@ def main(argv=None):
     )
 
     if args.cmd == "attest":
+        if same_file(args.out, args.path) or same_file(args.out, args.keyfile):
+            sys.exit(f"--out names a file this command reads ({args.out}); nothing was written")
         events = read_jsonl(args.path)
         try:
             chain = build_chain(events, key)
@@ -463,6 +495,8 @@ def main(argv=None):
         chain = read_jsonl(args.path)
         if is_v2(chain):
             sys.exit(_V2_ELSEWHERE % args.path)
+        if chain and "curr_hash" not in chain[-1]:
+            sys.exit(f"{args.path} is not an attestation chain (its last line has no curr_hash)")
         print(root_of(chain))
     return 0
 

@@ -342,10 +342,10 @@ def cmd_latest(ledger_path, label, akey):
     latest = {}
     for e in ledger:
         latest[e.get("label")] = e
-    rows = [latest[label]] if label else list(latest.values())
     if label and label not in latest:
         print(f"no checkpoints for label '{label}'")
         return 1
+    rows = [latest[label]] if label else list(latest.values())
     for e in rows:
         print(
             json.dumps(
@@ -377,7 +377,16 @@ def main(argv=None):
     # follows the subcommand, then rejects the path as unrecognized. No subparsers,
     # REMAINDER or mutually exclusive groups here (parse_intermixed_args rejects them).
     args = parser.parse_intermixed_args(argv)
+    try:
+        return _command(args)
+    except BrokenPipeError:
+        raise
+    except (attest.NotJsonLines, OSError) as e:  # a file the command line names is not usable
+        print(f"FAIL — {e}")
+        return 1
 
+
+def _command(args):
     if args.selftest:
         return _selftest()
     if not args.cmd:
@@ -388,6 +397,10 @@ def main(argv=None):
     if not args.ledger:
         print("--ledger is REQUIRED (choose the separately-controlled location deliberately)")
         return 1
+    for src in (args.chain, args.keyfile, args.chain_keyfile):
+        if attest.same_file(args.ledger, src):
+            print(f"--ledger names a file this command reads ({args.ledger}); nothing was written")
+            return 1
     akey = _load_key(args.key, args.keyfile, "AMEM_ANCHOR_KEY")
     ckey = _load_key(args.chain_key, args.chain_keyfile, "AMEM_ATTEST_KEY")
 
@@ -408,6 +421,16 @@ def main(argv=None):
 
 # ------------------------------------------------------------------ selftest ----
 def _selftest():
+    """The selftest's chain is unkeyed: it runs without the key variables of the environment
+    and puts them back."""
+    saved = {k: os.environ.pop(k, None) for k in ("AMEM_ANCHOR_KEY", "AMEM_ATTEST_KEY")}
+    try:
+        return _selftest_steps()
+    finally:
+        os.environ.update({k: v for k, v in saved.items() if v is not None})
+
+
+def _selftest_steps():
     import tempfile
 
     d = tempfile.mkdtemp(prefix="anchor_")
