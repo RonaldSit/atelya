@@ -2139,6 +2139,14 @@ def _command(args, parser):
                 r = attest_v2(args.oplog, out=args.out)
             except ChainMismatch as e:
                 sys.exit(str(e))
+            except OplogError as e:
+                if not _same_file(e.path, args.out):
+                    sys.exit(str(e))
+                # --out names a file that is there and is not a chain: no advice to repair it
+                sys.exit(
+                    f"{args.out}: line {e.lineno} is not a line of an attest chain "
+                    f"({e.category}); nothing was written"
+                )
             print(
                 f"attest v2: {r['appended']} new entries -> {r['chain']} (last seq {r['last_seq']})"
             )

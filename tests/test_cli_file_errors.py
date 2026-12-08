@@ -374,6 +374,36 @@ def test_a_damaged_erasure_key_without_a_chain(tmp_path, argv):
     assert files(tmp_path) == before
 
 
+def _not_a_chain(d, kind):
+    if kind == "the erasure key":
+        p = d / ".erasure_key"
+        p.write_bytes(bytes(range(1, 33)))
+    elif kind == "a text file":
+        p = d / "notes.txt"
+        p.write_text(f"{MARKER}\n")
+    elif kind == "bytes that are not UTF-8":
+        p = d / "blob.bin"
+        p.write_bytes(b"\xff\xfe\x00\n")
+    else:  # JSON objects that are no chain: another store's op-log
+        p = d / "other.jsonl"
+        p.write_bytes(oplog(d).read_bytes())
+    return p
+
+
+@pytest.mark.parametrize(
+    "kind", ["the erasure key", "a text file", "bytes that are not UTF-8", "another op-log"]
+)
+def test_attest_v2_into_a_file_that_is_there_and_is_no_chain(tmp_path, kind):
+    """`attest --v2 --out F` extends the chain in F. An F that is something else is refused
+    with one message: no traceback, no advice to repair F as an op-log, F as it was."""
+    p = oplog(tmp_path)
+    out = _not_a_chain(tmp_path, kind)
+    before = files(tmp_path)
+    said = refused(run(GOV, "attest", "--v2", str(p), "--out", str(out)), str(out))
+    assert "repair" not in said and MARKER not in said, said
+    assert files(tmp_path) == before
+
+
 # ---------------------------------------------------------------- 7. selftests
 
 

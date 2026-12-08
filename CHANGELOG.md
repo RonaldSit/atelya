@@ -26,6 +26,9 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
     `.erasure_key.torn`, leaving a key file the HMACs could no longer be checked with;
   - a damaged `.erasure_key` (not 32 bytes) is one message (`ErasureKeyError`, a
     `RuntimeError` as before) and nothing is changed;
+  - `atelya-govern attest --v2 --out F` with an F that is there and is not a chain (a text
+    file, the erasure key) ended in a traceback whose message advised repairing F as an
+    op-log. Now: one message naming F and the line, nothing written;
   - `atelya-anchor latest --label L` for a label the ledger does not have printed a traceback
     instead of "no checkpoints for label";
   - `atelya-anchor --selftest` failed when `AMEM_ATTEST_KEY` was set: it now runs without the
