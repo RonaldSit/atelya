@@ -785,6 +785,10 @@ _TEXT_FIELD = re.compile(r'"text"\s*:\s*"')
 _WINDOW = 20
 
 
+class ErasureKeyError(RuntimeError):
+    """<data dir>/.erasure_key is not a 32-byte key."""
+
+
 class AttestPresent(ValueError):
     """A hard purge would leave the purged text in the default attest chain file."""
 
@@ -816,7 +820,7 @@ def _existing_key(data_dir):
     except FileNotFoundError:
         return None
     if len(key) != 32:
-        raise RuntimeError(f"{path}: not a 32-byte key; refusing to compute HMACs with it")
+        raise ErasureKeyError(f"{path}: not a 32-byte key; refusing to compute HMACs with it")
     return key
 
 
@@ -931,7 +935,7 @@ def erasure_key(data_dir):
         if len(key) == 32:
             return key
         time.sleep(0.01)
-    raise RuntimeError(f"{path}: not a 32-byte key; refusing to compute HMACs with it")
+    raise ErasureKeyError(f"{path}: not a 32-byte key; refusing to compute HMACs with it")
 
 
 def _hmac_hex(oplog_path, value):
@@ -1208,7 +1212,7 @@ def export_digest(chain_path, out=None):
 
 
 def _read_digest_file(path):
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
     try:
         digest = bytes.fromhex(lines[0])
@@ -2049,12 +2053,47 @@ def main(argv=None):
     # `repair --quarantine-bad-lines <oplog>` failed there. This parser has no
     # subparsers, no REMAINDER and no mutually exclusive groups, which
     # parse_intermixed_args does not support.
-    args = parser.parse_intermixed_args(argv)
+    args = _dashdash_values(parser, parser.parse_intermixed_args(argv))
+    try:
+        return _command(args, parser)
+    except BrokenPipeError:
+        raise
+    except (ErasureKeyError, OSError) as e:  # a file the command line names is not usable
+        sys.exit(str(e))
 
+
+def _dashdash_values(parser, args):
+    """Python 3.10's argparse reads the option value "--" (as in --key=--) as an empty list.
+    Give it the reading of 3.11 and later: the string, and for an option with a type the
+    parser's error. Returns args."""
+    for a in parser._actions:
+        v = getattr(args, a.dest, None)
+        if not a.option_strings or a.nargs is not None or not isinstance(v, list):
+            continue
+        if v and [] not in v:
+            continue
+        if a.type is not None:
+            parser.error(f"argument {'/'.join(a.option_strings)}: invalid value: '--'")
+        setattr(args, a.dest, "--" if v == [] else ["--" if x == [] else x for x in v])
+    return args
+
+
+def _same_file(a, b):
+    """True when both paths exist and name one file, however they are spelled."""
+    try:
+        return bool(a and b) and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _command(args, parser):
     if args.selftest:
         return _selftest()
     if args.target is not None and args.cmd != "verify-ots":
         parser.error(f"unexpected argument {args.target!r} (only verify-ots takes a second path)")
+    for src in (args.oplog, args.target, args.keyfile, args.chain_oplog, args.digest_file):
+        if _same_file(args.out, src):  # an output never replaces a file the command reads
+            sys.exit(f"--out names a file this command reads ({args.out}); nothing was written")
     if args.cmd in ("export-digest", "anchor-ots", "upgrade-ots", "verify-ots"):
         return _ots_main(args)
     if not args.cmd or not args.oplog:
@@ -2063,6 +2102,11 @@ def main(argv=None):
         )
     if not os.path.exists(args.oplog):
         sys.exit(f"op-log not found: {args.oplog}")
+    if os.path.basename(os.path.abspath(args.oplog)) == ERASURE_KEY_NAME:
+        # read as an op-log, the key's bytes are a torn tail: they would be moved out of the file
+        sys.exit(
+            f"{args.oplog} is the data directory's erasure key, not an op-log; nothing was changed"
+        )
     if args.cmd == "repair":
         if not args.quarantine_bad_lines:
             sys.exit("repair needs --quarantine-bad-lines (the only repair mode)")
@@ -2111,6 +2155,14 @@ def main(argv=None):
                 r = attest_v2(args.oplog, out=args.out)
             except ChainMismatch as e:
                 sys.exit(str(e))
+            except OplogError as e:
+                if not _same_file(e.path, args.out):
+                    sys.exit(str(e))
+                # --out names a file that is there and is not a chain: no advice to repair it
+                sys.exit(
+                    f"{args.out}: line {e.lineno} is not a line of an attest chain "
+                    f"({e.category}); nothing was written"
+                )
             print(
                 f"attest v2: {r['appended']} new entries -> {r['chain']} (last seq {r['last_seq']})"
             )
