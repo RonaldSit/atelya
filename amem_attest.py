@@ -100,6 +100,22 @@ def read_jsonl(path):
     return out
 
 
+def dashdash_values(parser, args):
+    """Python 3.10's argparse reads the option value "--" (as in --key=--) as an empty list.
+    Give it the reading of 3.11 and later: the string, and for an option with a type the
+    parser's error. Returns args."""
+    for a in parser._actions:
+        v = getattr(args, a.dest, None)
+        if not a.option_strings or a.nargs is not None or not isinstance(v, list):
+            continue
+        if v and [] not in v:
+            continue
+        if a.type is not None:
+            parser.error(f"argument {'/'.join(a.option_strings)}: invalid value: '--'")
+        setattr(args, a.dest, "--" if v == [] else ["--" if x == [] else x for x in v])
+    return args
+
+
 def same_file(a, b):
     """True when both paths exist and name one file, however they are spelled."""
     try:
@@ -435,7 +451,7 @@ def main(argv=None):
     # 3.13.0, parse_args gives the optional positional zero strings when an option
     # follows the subcommand, then rejects the path as unrecognized. No subparsers,
     # REMAINDER or mutually exclusive groups here (parse_intermixed_args rejects them).
-    args = parser.parse_intermixed_args(argv)
+    args = dashdash_values(parser, parser.parse_intermixed_args(argv))
     try:
         return _command(args)
     except NotJsonLines as e:

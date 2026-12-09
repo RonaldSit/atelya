@@ -29,6 +29,12 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
   - `atelya-govern attest --v2 --out F` with an F that is there and is not a chain (a text
     file, the erasure key) ended in a traceback whose message advised repairing F as an
     op-log. Now: one message naming F and the line, nothing written;
+  - **On Python 3.10, an option value of `--` (as in `--key=--`) was read as no value.**
+    3.10's argparse hands over an empty list for it (3.11 and later: the string). So
+    `atelya-govern attest --key=--` wrote a chain **without the key** (SHA-256 where
+    HMAC-SHA256 was asked for), `atelya-attest` and `atelya-anchor` ended in a traceback, and
+    `--max-age-days=--` ended in a traceback. Now every version reads the string, and an
+    option with a type gives the parser's usage error (`dashdash_values`);
   - `atelya-anchor latest --label L` for a label the ledger does not have printed a traceback
     instead of "no checkpoints for label";
   - `atelya-anchor --selftest` failed when `AMEM_ATTEST_KEY` was set: it now runs without the

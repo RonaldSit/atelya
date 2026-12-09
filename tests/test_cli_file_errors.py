@@ -19,6 +19,7 @@ of its findings, run through the real command line as a process:
 This file is identical in atelya-internal and atelya-public.
 """
 
+import importlib
 import json
 import os
 import subprocess
@@ -443,3 +444,92 @@ def test_a_closed_pipe_is_not_turned_into_a_message(monkeypatch, name):
     monkeypatch.setattr(mod, "_command", closed)
     with pytest.raises(BrokenPipeError):
         mod.main(["--selftest"])
+
+
+# ---------------------------------------------------------------- 9. the option value "--"
+#
+# Python 3.10's argparse reads the value of `--key=--` as an empty list (3.11 and later: the
+# string). Before, on 3.10: atelya-attest and atelya-anchor ended in a traceback, and
+# `atelya-govern attest --key=--` wrote a chain without the key (SHA-256 for HMAC-SHA256).
+
+
+def _ok(r):
+    assert r.returncode == 0, (r.returncode, r.stdout[-400:] + r.stderr[-400:])
+    assert "Traceback" not in r.stdout + r.stderr
+    return r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "script, make, check", [(GOV, "attest", "verify-chain"), (ATT, "attest", "verify")]
+)
+def test_a_key_of_two_dashes_is_a_key(tmp_path, script, make, check):
+    """The chain is keyed with it on every Python version: it verifies with the key and
+    does not verify without it."""
+    p, chain = oplog(tmp_path), tmp_path / "chain.jsonl"
+    assert "HMAC-SHA256" in _ok(run(script, make, str(p), "--out", str(chain), "--key=--"))
+    assert "VERIFIED" in _ok(run(script, check, str(chain), "--key=--"))
+    r = run(script, check, str(chain))
+    assert r.returncode == 1 and "TAMPER DETECTED" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+def test_ledger_keys_of_two_dashes_are_keys(tmp_path):
+    p, chain, ledger = oplog(tmp_path), tmp_path / "chain.jsonl", tmp_path / "ledger.jsonl"
+    _ok(run(ATT, "attest", str(p), "--out", str(chain), "--key=--"))
+    _ok(run(ANC, "anchor", str(chain), "--ledger", str(ledger), "--key=--", "--chain-key=--"))
+    _ok(run(ANC, "check", str(chain), "--ledger", str(ledger), "--key=--", "--chain-key=--"))
+    r = run(
+        ANC, "check", str(chain), "--ledger", str(ledger), "--chain-key=--"
+    )  # not the ledger's key
+    assert r.returncode == 1 and "TAMPER DETECTED" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+def test_a_number_of_two_dashes_is_a_usage_error(tmp_path):
+    r = run(GOV, "retention", str(oplog(tmp_path)), "--max-age-days=--")
+    assert r.returncode == 2 and "--max-age-days" in r.stderr and "Traceback" not in r.stderr, (
+        r.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    "name, fn", [("amem_attest", "dashdash_values"), ("amem_governance", "_dashdash_values")]
+)
+def test_the_reading_of_python_3_10_is_put_right(name, fn):
+    """What 3.10's parser hands over (an empty list for the value "--") becomes the string;
+    for an option with a type it is the parser's error; nothing else is touched."""
+    import argparse
+
+    fix = getattr(importlib.import_module(name), fn)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("path", nargs="?")
+    parser.add_argument("--key")
+    parser.add_argument("--days", type=float)
+    parser.add_argument("--calendar", action="append")
+    parser.add_argument("--hard", action="store_true")
+    parser.add_argument("rest", nargs="*")
+    ns = argparse.Namespace(
+        path=None, key=[], days=None, calendar=["first", [], "third"], hard=False, rest=[]
+    )
+    assert fix(parser, ns) is ns
+    assert (ns.path, ns.key, ns.days, ns.calendar, ns.hard, ns.rest) == (
+        None,
+        "--",
+        None,
+        ["first", "--", "third"],
+        False,
+        [],
+    )
+    same = argparse.Namespace(path="p", key="k", days=2.5, calendar=None, hard=True, rest=["r"])
+    assert vars(fix(parser, same)) == {
+        "path": "p",
+        "key": "k",
+        "days": 2.5,
+        "calendar": None,
+        "hard": True,
+        "rest": ["r"],
+    }
+    with pytest.raises(SystemExit) as e:
+        fix(
+            parser,
+            argparse.Namespace(path=None, key=None, days=[], calendar=None, hard=False, rest=[]),
+        )
+    assert e.value.code == 2

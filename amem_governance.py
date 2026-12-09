@@ -2053,13 +2053,29 @@ def main(argv=None):
     # `repair --quarantine-bad-lines <oplog>` failed there. This parser has no
     # subparsers, no REMAINDER and no mutually exclusive groups, which
     # parse_intermixed_args does not support.
-    args = parser.parse_intermixed_args(argv)
+    args = _dashdash_values(parser, parser.parse_intermixed_args(argv))
     try:
         return _command(args, parser)
     except BrokenPipeError:
         raise
     except (ErasureKeyError, OSError) as e:  # a file the command line names is not usable
         sys.exit(str(e))
+
+
+def _dashdash_values(parser, args):
+    """Python 3.10's argparse reads the option value "--" (as in --key=--) as an empty list.
+    Give it the reading of 3.11 and later: the string, and for an option with a type the
+    parser's error. Returns args."""
+    for a in parser._actions:
+        v = getattr(args, a.dest, None)
+        if not a.option_strings or a.nargs is not None or not isinstance(v, list):
+            continue
+        if v and [] not in v:
+            continue
+        if a.type is not None:
+            parser.error(f"argument {'/'.join(a.option_strings)}: invalid value: '--'")
+        setattr(args, a.dest, "--" if v == [] else ["--" if x == [] else x for x in v])
+    return args
 
 
 def _same_file(a, b):

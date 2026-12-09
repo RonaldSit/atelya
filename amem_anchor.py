@@ -376,7 +376,7 @@ def main(argv=None):
     # 3.13.0, parse_args gives the optional positional zero strings when an option
     # follows the subcommand, then rejects the path as unrecognized. No subparsers,
     # REMAINDER or mutually exclusive groups here (parse_intermixed_args rejects them).
-    args = parser.parse_intermixed_args(argv)
+    args = attest.dashdash_values(parser, parser.parse_intermixed_args(argv))
     try:
         return _command(args)
     except BrokenPipeError:
